@@ -1,0 +1,9 @@
+target/
+# Database address and other secrets
+env.properties
+.env
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
