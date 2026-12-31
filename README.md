@@ -16,6 +16,8 @@ mvn spring-boot:run
 mvn test
 ```
 
+With `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` set, finished videos move from `FILE_ROOT` to [Cloudflare R2](https://developers.cloudflare.com/r2/) (or any S3-compatible storage), and `/media/{id}/content` answers with a redirect to a temporary link. When R2 doesn't answer, files stay on the disk and are tried again.
+
 It trusts whoever calls it, so only the BFF and job-service may reach it. Never open its port to the internet.
 
 ## HTTP and gRPC

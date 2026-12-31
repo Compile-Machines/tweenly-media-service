@@ -32,6 +32,7 @@ public class MediaService {
     private final MediaFileRepository mediaFileRepository;
     private final FfmpegService ffmpegService;
     private final StorageProperties storage;
+    private final ObjectStorage objects;
 
     public MediaResponse upload(MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -70,7 +71,7 @@ public class MediaService {
     }
 
     public MediaFile findMedia(Integer id) {
-        return mediaFileRepository.findById(id)
+        return mediaFileRepository.findById(id).filter(media -> media.getDeletedAt() == null)
                 .orElseThrow(() -> ApiException.notFound("Media " + id + " not found"));
     }
 
@@ -111,6 +112,7 @@ public class MediaService {
                 : "tweenly_" + request.getJobId() + ".mp4";
         MediaFile saved = mediaFileRepository.save(toEntity(MediaKind.OUTPUT, fileName, output, probe));
 
+        mediaFileRepository.finish(source.getId(), saved.getId());
         deleteWorkdir(request.getJobId());
         log.info("media_merged job={} chunks={} output={} took={}ms", request.getJobId(), chunks.size(),
                 saved.getId(), System.currentTimeMillis() - started);
@@ -120,6 +122,16 @@ public class MediaService {
     @Transactional
     public void deleteMedia(Integer id) {
         MediaFile media = findMedia(id);
+        if (media.getObjectKey() != null) {
+            try {
+                objects.delete(media.getObjectKey());
+            } catch (RuntimeException e) {
+                log.warn("media_not_deleted id={} error={} (tried again later)", id, e.getMessage());
+                media.setDeletedAt(Instant.now());
+                mediaFileRepository.save(media);
+                return;
+            }
+        }
         deleteQuietly(Path.of(media.getStoredPath()));
         mediaFileRepository.delete(media);
     }
@@ -135,7 +147,7 @@ public class MediaService {
     private MediaFile toEntity(MediaKind kind, String fileName, Path path, ProbeResult probe) {
         return new MediaFile(null, kind, fileName, path.toString(), sizeOf(path),
                 probe.getFps(), probe.getFpsValue(), probe.getWidth(), probe.getHeight(),
-                probe.getFrameCount(), probe.getDurationMs(), probe.getHasAudio(), Instant.now());
+                probe.getFrameCount(), probe.getDurationMs(), probe.getHasAudio(), Instant.now(), null, null, null);
     }
 
     private MediaResponse toResponse(MediaFile media) {
