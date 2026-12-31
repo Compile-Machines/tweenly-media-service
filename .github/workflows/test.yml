@@ -17,14 +17,17 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions: { contents: write }
+    outputs: { version: "${{ steps.next.outputs.version }}" }
     concurrency: { group: release, cancel-in-progress: false } # one at a time, so two never get the same number
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 } # all tags and commits
-      - env: { GH_TOKEN: "${{ github.token }}" }
+      - id: next
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           # The number after the last release: v1.0.4 becomes v1.0.5. For a bigger step, put [minor] or [major] in a commit message
-          if [ -n "$(git tag --points-at HEAD 'v*')" ]; then echo "::notice::This commit already has a release"; exit 0; fi
+          have=$(git tag --points-at HEAD 'v*' | tail -n 1)
+          if [ -n "$have" ]; then echo "::notice::This commit already has a release"; echo "version=${have#v}" >> "$GITHUB_OUTPUT"; exit 0; fi
           last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
           commits=$(git log --format=%B ${last:+"$last.."}HEAD)
           IFS=. read -r major minor patch <<< "${last#v}"
@@ -34,3 +37,58 @@ jobs:
           else version=$major.$minor.$((patch + 1)); fi
           git log --no-merges --format='- %s (%h)' ${last:+"$last.."}HEAD > "$RUNNER_TEMP/notes.md"
           gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  image: # ghcr.io/compile-machines/tweenly-media-service
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    env: { IMAGE: ghcr.io/compile-machines/tweenly-media-service, VERSION: "${{ needs.release.outputs.version }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t "$IMAGE:$VERSION" -t "$IMAGE:latest" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+      - run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: docker push -q --all-tags "$IMAGE"
+
+  # Puts this version on the live server, and nothing else. Off until the variable DEPLOY is true
+  # (docs/UPDATING.md in tweenly-infra)
+  deploy:
+    needs: [release, image]
+    if: needs.release.outputs.version != '' && vars.DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency: { group: deploy, cancel-in-progress: false } # never stopped halfway
+    permissions: {}
+    steps:
+      - name: Wake the server
+        if: vars.POWER_URL != ''
+        env: { POWER_URL: "${{ vars.POWER_URL }}", POWER_PASSWORD: "${{ secrets.POWER_PASSWORD }}" }
+        run: |
+          umask 077 # the password goes into a file, so it is not in the list of processes
+          printf 'header = "Authorization: Bearer %s"\n' "$POWER_PASSWORD" > "$RUNNER_TEMP/power"
+          for i in $(seq 40); do
+            # Also keeps it awake for as long as an update takes
+            state=$(curl -sS -m 30 -K "$RUNNER_TEMP/power" -d '{"keepAwakeMinutes":40}' "$POWER_URL/admin" | jq -r '.message // .state' || true)
+            echo "server: $state"
+            case "$state" in
+              ready) exit 0 ;;
+              closed) echo "::error::The server is switched off. Turn it on at /admin, then re-run this job"; exit 1 ;;
+              limit) echo "::error::Today's hours are used up. Allow more at /admin or wait until tomorrow, then re-run this job"; exit 1 ;;
+              "Wrong power password") echo "::error::The secret POWER_PASSWORD is wrong"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::warning::The site does not answer. Trying to update it anyway, because this version may repair it"
+      - name: Update media-service
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }} # can only start deploy.sh on the server
+          VERSION: ${{ needs.release.outputs.version }}
+          # The server's public identity, so the key is never offered to another machine
+          SERVER: api.tweenly.jianofreo.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINRNub7B0sCV1nxT8AHIR79z8gb8yKGFIhZYOGG1Ns1m
+        run: |
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/key"
+          echo "$SERVER" > "$RUNNER_TEMP/known_hosts"
+          ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o ConnectTimeout=20 -o ServerAliveInterval=30 ubuntu@api.tweenly.jianofreo.com "media-service $VERSION"

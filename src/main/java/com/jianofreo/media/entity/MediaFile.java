@@ -37,4 +37,13 @@ public class MediaFile {
     private Boolean hasAudio;
 
     private Instant createdAt;
+
+    /** Its video is done, so it can move from the disk to R2. False = the file is missing. Null = still needed on the disk. */
+    private Boolean finished;
+
+    /** Where it is in R2. Null = still on the disk, at storedPath. */
+    private String objectKey;
+
+    /** Deleted, but R2 didn't answer: Archiver removes it there, and then this row. */
+    private Instant deletedAt;
 }

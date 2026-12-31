@@ -4,6 +4,7 @@ import com.jianofreo.media.dto.media.MediaResponse;
 import com.jianofreo.media.dto.media.MergeRequest;
 import com.jianofreo.media.entity.MediaFile;
 import com.jianofreo.media.service.MediaService;
+import com.jianofreo.media.service.ObjectStorage;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.FileSystemResource;
@@ -25,6 +26,7 @@ import java.nio.file.Path;
 public class MediaController {
 
     private final MediaService mediaService;
+    private final ObjectStorage objects;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
@@ -37,10 +39,16 @@ public class MediaController {
         return mediaService.getMedia(id);
     }
 
-    /** Streams the file. Spring answers Range requests (206) by itself for a Resource body, so seeking in the player works. */
+    /**
+     * A finished video is in R2: the answer is then a redirect to a temporary link, and the bytes never pass through here.
+     * Otherwise this streams the file. Spring answers Range requests (206) by itself for a Resource body, so seeking in the player works.
+     */
     @GetMapping("{id}/content")
-    public ResponseEntity<Resource> getContent(@PathVariable Integer id) {
+    public ResponseEntity<Resource> getContent(@PathVariable Integer id, @RequestParam(defaultValue = "inline") String disposition) {
         MediaFile media = mediaService.findMedia(id);
+        if (media.getObjectKey() != null) {
+            return ResponseEntity.status(HttpStatus.FOUND).location(objects.link(media.getObjectKey(), disposition)).build();
+        }
         Resource resource = new FileSystemResource(Path.of(media.getStoredPath()));
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("video/mp4"))

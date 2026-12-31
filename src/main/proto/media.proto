@@ -1,0 +1,58 @@
+// What job-service asks of media-service. This file belongs to tweenly-media-service; tweenly-job-service has a copy.
+// Never reuse or renumber a field: old and new versions talk to each other during an update.
+// Uploads and downloads are not here: the BFF streams those over HTTP.
+syntax = "proto3";
+
+package tweenly.media.v1;
+
+option java_multiple_files = true;
+option java_package = "com.jianofreo.tweenly.media.v1";
+
+service Media {
+  rpc GetMedia(GetMediaRequest) returns (MediaFile);
+  // Joins the finished chunks and puts the sound of the source back
+  rpc Merge(MergeRequest) returns (MediaFile);
+  rpc DeleteMedia(DeleteMediaRequest) returns (DeleteMediaResponse);
+  rpc DeleteWorkdir(DeleteWorkdirRequest) returns (DeleteWorkdirResponse);
+}
+
+message GetMediaRequest {
+  int32 id = 1;
+}
+
+message MergeRequest {
+  int32 job_id = 1;
+  int32 source_media_id = 2;
+  // Chunk files in playback order
+  repeated string chunk_paths = 3;
+  // Name for the merged file, e.g. "clip_4x.mp4"
+  optional string output_file_name = 4;
+}
+
+message DeleteMediaRequest {
+  int32 id = 1;
+}
+
+message DeleteMediaResponse {}
+
+message DeleteWorkdirRequest {
+  int32 job_id = 1;
+}
+
+message DeleteWorkdirResponse {}
+
+message MediaFile {
+  int32 id = 1;
+  optional string kind = 2;
+  optional string file_name = 3;
+  optional string path = 4;
+  optional int64 size_bytes = 5;
+  // Exact fps as a fraction, e.g. "30000/1001"
+  optional string fps = 6;
+  optional double fps_value = 7;
+  optional int32 width = 8;
+  optional int32 height = 9;
+  optional int32 frame_count = 10;
+  optional int64 duration_ms = 11;
+  optional bool has_audio = 12;
+}
