@@ -18,6 +18,15 @@ mvn test
 
 It trusts whoever calls it, so only the BFF and job-service may reach it. Never open its port to the internet.
 
+## HTTP and gRPC
+
+| Port | For |
+| --- | --- |
+| 8082, HTTP | The BFF: uploads and downloads |
+| 9082, gRPC (`GRPC_PORT`) | job-service: read, join and delete. The contract is `src/main/proto/media.proto` |
+
+`mvn` makes the Java classes from the contract. After a change, copy the file to tweenly-job-service too.
+
 ## Licence
 
 [AGPL-3.0](LICENSE). Copyright 2026 Jiano Freo. You may use, change and host it, also commercially. If you change it and let other people use it over a network, you must offer them your source code.
